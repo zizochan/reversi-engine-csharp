@@ -29,9 +29,15 @@ namespace Zizo.Reversi
     var turnOrder = new ReversiTurnOrder(playerCount: 2, turnNumber => turnNumber / 2 % 2);
     ReversiSearchResult result = ReversiCpuSearcher.Search(board, turn.TurnNumber, turnOrder, settings);
 
+    // 使い方（特殊ルール。接地ルールなど）
+    // ReversiRuleOptions を渡すと、そのルールで先読みする。ReversiRules に渡すものと同じものを渡すこと
+    var options = new ReversiRuleOptions(mustGround: true);
+    ReversiSearchResult result = ReversiCpuSearcher.Search(board, player: 0, playerCount: 2, settings, options);
+
     // 手番について
     ・playerCount を渡した場合、手番は player → player + 1 → … → playerCount - 1 → 0 の順に回る前提で読む
     ・ReversiTurnOrder を渡した場合、その順番で回る前提で読む
+    ・ReversiTurnOrder の手番の数の上限（EndTurnNumber）に達した手番で探索した場合は、終局しているため空の結果を返す
     ・打てる手がないプレイヤーはパスとし、全員が続けてパスしたら終局とする
 
     // 探索について
@@ -44,10 +50,11 @@ namespace Zizo.Reversi
             ReversiBoard board,
             int player,
             int playerCount,
-            ReversiCpuSettings settings = null
+            ReversiCpuSettings settings = null,
+            ReversiRuleOptions options = null
         )
         {
-            ReversiSearch search = StartSearch(board, player, playerCount, settings);
+            ReversiSearch search = StartSearch(board, player, playerCount, settings, options);
             search.RunToCompletion();
             return search.Result;
         }
@@ -57,10 +64,11 @@ namespace Zizo.Reversi
             ReversiBoard board,
             int turnNumber,
             ReversiTurnOrder turnOrder,
-            ReversiCpuSettings settings = null
+            ReversiCpuSettings settings = null,
+            ReversiRuleOptions options = null
         )
         {
-            ReversiSearch search = StartSearch(board, turnNumber, turnOrder, settings);
+            ReversiSearch search = StartSearch(board, turnNumber, turnOrder, settings, options);
             search.RunToCompletion();
             return search.Result;
         }
@@ -71,12 +79,19 @@ namespace Zizo.Reversi
             ReversiBoard board,
             int player,
             int playerCount,
-            ReversiCpuSettings settings = null
+            ReversiCpuSettings settings = null,
+            ReversiRuleOptions options = null
         )
         {
             ReversiRules.ValidateBoard(board);
             ReversiRules.ValidatePlayer(player, playerCount);
-            return StartSearch(board, player, ReversiTurnOrder.Rotation(playerCount), settings);
+            return StartSearch(
+                board,
+                player,
+                ReversiTurnOrder.Rotation(playerCount),
+                settings,
+                options
+            );
         }
 
         // turnOrder の通し番号 turnNumber の手番のプレイヤーとして、探索を始める
@@ -84,7 +99,8 @@ namespace Zizo.Reversi
             ReversiBoard board,
             int turnNumber,
             ReversiTurnOrder turnOrder,
-            ReversiCpuSettings settings = null
+            ReversiCpuSettings settings = null,
+            ReversiRuleOptions options = null
         )
         {
             ReversiRules.ValidateBoard(board);
@@ -97,7 +113,7 @@ namespace Zizo.Reversi
                     nameof(board)
                 );
 
-            return new ReversiSearch(board, turnNumber, turnOrder, settings ?? new());
+            return new ReversiSearch(board, turnNumber, turnOrder, settings ?? new(), options);
         }
     }
 }

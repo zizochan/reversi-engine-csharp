@@ -71,7 +71,8 @@ namespace Zizo.Reversi
             ReversiBoard board,
             int rootTurnNumber,
             ReversiTurnOrder turnOrder,
-            ReversiCpuSettings settings
+            ReversiCpuSettings settings,
+            ReversiRuleOptions options
         )
         {
             int[] cells = board.CopyCells();
@@ -81,13 +82,21 @@ namespace Zizo.Reversi
             _rootTurnNumber = rootTurnNumber;
             _rootPlayer = turnOrder.GetPlayer(rootTurnNumber);
             _settings = settings;
-            _geometry = new ReversiBoardGeometry(board, settings);
-            _evaluator = new ReversiEvaluator(_geometry, settings, playerCount);
-            _board = new ReversiSearchBoard(cells, _geometry, playerCount);
+            _geometry = new ReversiBoardGeometry(board, settings, options);
+            _evaluator = new ReversiEvaluator(
+                _geometry,
+                settings,
+                playerCount,
+                ReversiRules.LessWin(options)
+            );
+            _board = new ReversiSearchBoard(cells, _geometry, playerCount, options);
             _timeCheckInterval = Math.Max(1, TimeCheckCellBudget / cells.Length);
 
+            // 手番の数の上限に達した手番は終局しているため、打てる手がない（パス）と同じく空の結果にする
             _rootMoves = GetMoveBuffer(ply: 0);
-            _rootMoveCount = _board.CollectMoves(_rootPlayer, _rootMoves);
+            _rootMoveCount = turnOrder.IsEnded(rootTurnNumber)
+                ? 0
+                : _board.CollectMoves(_rootPlayer, _rootMoves);
             if (_rootMoveCount == 0)
             {
                 IsCompleted = true;
@@ -103,6 +112,10 @@ namespace Zizo.Reversi
             _maxDepth = Math.Max(1, _settings.MaxSearchDepth);
             if (_board.EmptyCount <= _settings.ExactSearchEmptyCount)
                 _maxDepth = Math.Max(_maxDepth, _board.EmptyCount);
+            // 手番の数の上限まで、残りの手番が少なければ、上限（終局）まで読み切る（パスは深さを消費しないため、残りの手番数で足りる）
+            long remainingTurnCount = (long)turnOrder.EndTurnNumber - rootTurnNumber;
+            if (remainingTurnCount <= _settings.ExactSearchEmptyCount)
+                _maxDepth = Math.Max(_maxDepth, (int)remainingTurnCount);
 
             _values = new double[_rootMoveCount];
             // 1手先だけは、上限を超えても必ず読み切る
@@ -232,10 +245,17 @@ namespace Zizo.Reversi
         // 通し番号 turnNumber の手番の局面を読み始める。すぐに評価できる局面は評価値を返し、そうでなければ_framesに積む
         private void EnterNode(int turnNumber, int depth, double alpha, double beta, int ply)
         {
-            int player = _turnOrder.GetPlayer(turnNumber);
             _passTracker.Reset();
             while (true)
             {
+                // 手番の数の上限に達したら終局
+                if (_turnOrder.IsEnded(turnNumber))
+                {
+                    ReturnValue(_evaluator.EvaluateTerminal(_board, _rootPlayer));
+                    return;
+                }
+                int player = _turnOrder.GetPlayer(turnNumber);
+
                 _nodeCount++;
                 bool shouldCheckTime = _nodeCount % _timeCheckInterval == 0;
                 if (shouldCheckTime && _stopwatch.ElapsedMilliseconds >= _stepDeadlineMilliseconds)
@@ -273,7 +293,6 @@ namespace Zizo.Reversi
                     return;
                 }
                 turnNumber++;
-                player = _turnOrder.GetPlayer(turnNumber);
                 ply++;
             }
         }

@@ -30,13 +30,18 @@ namespace Zizo.Reversi
         public int PositionScale { get; }
 
         // 盤の形（壁の配置）だけを使う。石の配置は使わない
-        public ReversiBoardGeometry(ReversiBoard board, ReversiCpuSettings settings)
+        // ループ盤の時は、端のマスも反対側とつながるため、壁に接していないマスは隅・辺にならない
+        public ReversiBoardGeometry(
+            ReversiBoard board,
+            ReversiCpuSettings settings,
+            ReversiRuleOptions options = null
+        )
         {
             int width = board.Width;
             int height = board.Height;
             int[] cells = board.RawCells;
             Width = width;
-            Topology = board.Topology;
+            Topology = ReversiRules.GetTopology(board, options);
             CornerNeighborWeight = settings.CornerNeighborWeight;
 
             int[] playableCells = Enumerable

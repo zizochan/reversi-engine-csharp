@@ -7,6 +7,7 @@
 - UnityEngine などのエンジンや外部ライブラリに依存しない純粋な C# コード（Unity でもそのまま動作）
 - 盤の形は自由（四角いグリッドに壁を置いて、穴あき・十字型などの盤を表せます）
 - 3 人以上の対戦にも対応
+- 特殊ルール（接地・消滅・落下・少ない方が勝ち・ループ盤・連鎖）や、手番の順番・手番の数の上限を追加でき、CPU もそのルールで先読みします
 - ルール（`ReversiRules`）は CPU に依存しないため、CPU を使わないゲームでも単体で使えます
 - CPU は、フレームをまたいで少しずつ探索できます（スレッドを使わないため、WebGL でも動作）
 - NUnit によるテスト付き
@@ -20,6 +21,8 @@
 - CPU の強さの調整（候補手のうち、どれを選ぶか）
 
 > English summary is available at the [bottom of this page](#english-summary).
+
+変更履歴は [CHANGELOG.md](CHANGELOG.md) を参照してください。
 
 ## 目次
 
@@ -123,6 +126,9 @@ foreach (ReversiPlayerResult playerResult in ReversiRules.GetPlayerResults(board
 | `ReversiStartCheck` / `ReversiStartError` | 対局を始められるかの結果と、始められない理由 |
 | `ReversiTurn` | 次の手番（打つプレイヤー、手番の通し番号、パスしたプレイヤー、終局か） |
 | `ReversiTurnOrder` | 手番の順番（二手連続など、通常と違う順番にする時に使う） |
+| `ReversiRuleOptions` | 特殊ルール（接地ルールなど、通常のリバーシに追加するルール） |
+| `ReversiBanishMode` | 消滅ルールで、挟んだ石の消し方 |
+| `ReversiStoneFall` | 落下ルールで、石が落ちた 1 回分の移動（落ちる前と後のマス） |
 | `ReversiPlayerResult` | プレイヤーごとの最終結果（石数と順位） |
 | `ReversiCpuSearcher` | CPU の入口。盤面を渡すと、候補手をスコア付きで返す |
 | `ReversiSearch` | フレームをまたいで少しずつ進める探索 |
@@ -196,9 +202,10 @@ var board = ReversiBoard.Parse(@"
 ## ルール
 
 - 対局は、全員が最初から打てる盤面でのみ始められます
-- 自分の石で挟んだ間の石は、誰の石でも全て裏返します（3 人以上でも同じ）
+- 自分の石で挟んだ間の石は、誰の石でも全て裏返します（3 人以上でも同じ。特殊ルールで変えられます。下記）
 - 手番は `player → player + 1 → … → playerCount - 1 → 0` の順に回ります（`ReversiTurnOrder` で変えられます。下記）
-- 打てる手がないプレイヤーはパスし、全員が続けてパスしたら終局です
+- 打てる手がないプレイヤーはパスし、全員が続けてパスしたら終局です（`ReversiTurnOrder` で手番の数の上限を決めた場合は、上限でも終局します）
+- 特殊ルール（接地ルールなど）を追加できます（`ReversiRuleOptions`。下記）
 
 `ReversiRules`
 
@@ -208,13 +215,20 @@ var board = ReversiBoard.Parse(@"
 | `CanPlace(board, x, y, player)` | そのマスに打てるか |
 | `GetLegalMoves(board, player)` | 打てるマスの一覧（左上から行ごとの順）。打てない場合は空 |
 | `HasAnyMove(board, player)` | 打てるマスがあるか |
-| `GetFlipPositions(board, x, y, player)` | 置いた時に裏返るマスの一覧（置く前に調べる） |
+| `IsEliminated(board, player)` | 脱落したか（盤面に自分の石が1つもないか）。石が0個のプレイヤーは、どの特殊ルールでも二度と打てず、以降ずっとパスになる |
+| `GetFlipPositions(board, x, y, player)` | 置いた時に裏返るマスの一覧（置く前に調べる）。消滅ルールの時は、消えるマスも入る |
+| `GetBanishPositions(board, x, y, player)` | 消滅ルールの時に、置くと消えるマスの一覧（置く前に調べる。`GetFlipPositions()` のうち消えるマスを同じ順に並べたもの）。消滅ルールでない場合は空。消える演出などに使う |
 | `PlaceStone(board, x, y, player)` | 石を置いて裏返す。置けない場合は何もせず `false` |
 | `PlaceStone(board, x, y, player, out flipPositions)` | 上と同じ。裏返したマスの一覧（`GetFlipPositions()` と同じ順）も返す。裏返す演出などに使う |
+| `PlaceStone(board, x, y, player, out flipPositions, out falls)` | 上と同じ。落下ルールで落ちた石の一覧（落とした順）も返す。落下ルールでない場合、`falls` は空 |
+| `PlaceStone(board, x, y, player, out flipPositions, out flipChainSteps, out falls)` | 上と同じ。裏返した石がそれぞれ何段目の連鎖で裏返ったか（`flipPositions` と同じ順。0 は置いた石で挟んだ石）も返す。連鎖ルールでない場合、`flipChainSteps` は全て 0 |
+| `ApplyGravity(board)` | 真下が空きマスの石を落とし、落ちた石の一覧を返す。落下ルールで、ゲーム側で石を消した後などに使う |
 | `GetNextPlayer(player, playerCount)` | 次の手番のプレイヤー（パスは考慮しない） |
 | `FindNextTurn(board, startPlayer, playerCount)` | `startPlayer` から手番の順に調べ、最初に打てるプレイヤーを返す（`startPlayer` 自身も調べる） |
 | `FindNextTurn(board, startTurnNumber, turnOrder)` | 上と同じ。通し番号 `startTurnNumber` の手番から、`turnOrder` の順に調べる |
-| `GetPlayerResults(board, playerCount)` | `[プレイヤー番号]` → 石数と順位 |
+| `GetPlayerResults(board, playerCount)` | `[プレイヤー番号]` → 石数と順位。少ない方が勝ちルールの時は、`ReversiRuleOptions` を渡すと石の少ない順の順位になる |
+
+`GetNextPlayer()` / `IsEliminated()` / `ApplyGravity()` 以外のメソッドは、最後の引数に `ReversiRuleOptions` を渡せます（省略時は特殊ルールなし。下記）。
 
 `ReversiStartCheck`（`CheckStart()` の結果）
 
@@ -236,9 +250,9 @@ var board = ReversiBoard.Parse(@"
 
 | プロパティ | 内容 |
 | --- | --- |
-| `Player` | 次に打つプレイヤー。全員打てない場合は `ReversiTurn.NoPlayer` |
-| `TurnNumber` | 次に打つ手番の通し番号。打ったら `TurnNumber + 1` から次の手番を調べる。終局の場合は、最後にパスした手番の次の番号 |
-| `IsGameOver` | 全員打てない（終局） |
+| `Player` | 次に打つプレイヤー。終局の場合は `ReversiTurn.NoPlayer` |
+| `TurnNumber` | 次に打つ手番の通し番号。打ったら `TurnNumber + 1` から次の手番を調べる。終局の場合は、最後にパスした手番の次の番号（手番の数の上限で終局した場合は、下記） |
+| `IsGameOver` | 終局したか（全員打てない、または手番の数の上限に達した） |
 | `PassedPlayers` | 打てる手がなく、パスになったプレイヤー（手番の順。順番によっては同じプレイヤーが何度も入る） |
 
 `playerCount` を渡す `FindNextTurn()` では、`startPlayer` を通し番号とみなして数えます。
@@ -268,14 +282,78 @@ while (!turn.IsGameOver)
 | メンバー | 内容 |
 | --- | --- |
 | `new ReversiTurnOrder(playerCount, getPlayer)` | 通し番号 → プレイヤー番号の関数で順番を決める |
+| `new ReversiTurnOrder(playerCount, getPlayer, endTurnNumber)` | 上と同じ。通し番号 `endTurnNumber` の手番が来たら、打てるプレイヤーがいても終局にする（手番の数の上限） |
 | `ReversiTurnOrder.Rotation(playerCount)` | 通常の順番（通し番号 `n` の手番は、プレイヤー `n % playerCount`） |
 | `PlayerCount` | 人数 |
+| `EndTurnNumber` | 手番の数の上限。上限がない場合は `ReversiTurnOrder.NoEndTurnNumber` |
 | `GetPlayer(turnNumber)` | 通し番号 `turnNumber` の手番に打つプレイヤー |
+| `IsEnded(turnNumber)` | 通し番号 `turnNumber` の手番が、手番の数の上限に達しているか |
 
 - `getPlayer` は探索中に何度も呼ばれます。同じ通し番号には常に同じプレイヤーを返す、軽い処理にしてください
 - 打てる手があるプレイヤーには、いずれ必ず手番が回ってくる順番にしてください
 - パスした時に手番を飛ばすかどうかも、通し番号で決まります（二手連続で 1 手目がパスなら、2 手目も同じプレイヤーの手番です）
+- 手番の数の上限に達すると、`FindNextTurn()` は終局（`TurnNumber` は `EndTurnNumber`。上限を超えた通し番号から調べた場合は、その番号のまま）を返し、
+  CPU もそこで終局するものとして先読みします（上限に達した通し番号で `Search()` した場合は、空の結果を返します）。
+  パスも 1 手番と数えます（例: 2 人で `endTurnNumber: 20` なら、パスを含めて 1 人 10 手番ずつ）
 - 決められるのは、通し番号で決まる順番だけです。盤面の状態で手番が変わるルール（角を取ったらもう一手、など）は表せません
+
+### 特殊ルール（ReversiRuleOptions）
+
+通常のリバーシにルールを追加する場合は、`ReversiRuleOptions` を作り、`ReversiRules` のメソッドと CPU の探索に渡します。
+CPU もそのルールで先読みします。省略した場合（`null`）や `ReversiRuleOptions.None` を渡した場合は、特殊ルールなしの通常のリバーシになります。
+
+```csharp
+// 接地ルール
+var options = new ReversiRuleOptions(mustGround: true);
+
+ReversiTurn turn = ReversiRules.FindNextTurn(board, startPlayer: 0, PlayerCount, options);
+while (!turn.IsGameOver)
+{
+    ReversiSearchResult result = ReversiCpuSearcher.Search(board, turn.Player, PlayerCount, settings, options);
+    ReversiMove move = result.Moves[0];
+    ReversiRules.PlaceStone(board, move.X, move.Y, turn.Player, options);
+
+    int nextPlayer = ReversiRules.GetNextPlayer(turn.Player, PlayerCount);
+    turn = ReversiRules.FindNextTurn(board, nextPlayer, PlayerCount, options);
+}
+```
+
+| ルール | 内容 |
+| --- | --- |
+| `MustGround`（接地ルール） | 真下のマス（`y` が 1 大きいマス）が盤外・壁・石のいずれかのマスにしか置けない。挟んで裏返せることに加えて、接地していることが必要になる |
+| `BanishMode`（消滅ルール） | 挟んだ石の一部または全てが、裏返らずに消える（空きマスになる）。消し方は `ReversiBanishMode` で指定する（下記）。置いた石は残る。置ける条件は変わらない。`PlaceStone()` の `flipPositions` には、裏返したマスと消したマスの両方が入る（消したマスは、置く前に `GetBanishPositions()` で分かる） |
+| `GravityFall`（落下ルール） | 石を置いて裏返した（消した）後に、真下が空きマスの石を、盤外・壁・石の上まで落とす（盤面の全ての石が対象）。落ちた後に裏返す判定はしない（連鎖しない） |
+| `LessWin`（少ない方が勝ちルール） | 終局時に石の少ないプレイヤーほど上の順位になる（`GetPlayerResults()` の順位が逆になる）。打てる手や裏返し方は変わらない。CPU は石を少なくするように打つ |
+| `LoopBoard`（ループ盤ルール） | 盤面の上下・左右の端がつながっていて、端を越えて反対側の石と挟める（斜めも同じ）。壁は越えられない。一手で裏返る石は置く前の盤面で決まり、端を越えて別の方向と同じ石を挟んでも 1 回だけ裏返す。接地・落下ルールの地面は、ループ盤でも盤面の一番下のまま。CPU は、壁に接していないマスを隅・辺として扱わない |
+| `RensaFlip`（連鎖ルール） | 裏返った石を、新たに置いた石とみなして、さらに挟める石を裏返す。裏返る石がなくなるまで繰り返す。置ける条件は変わらない。`GetFlipPositions()` / `PlaceStone()` の `flipPositions` には、連鎖で裏返した石も入る。消滅ルールと一緒の時は、裏返った（消えずに残った）石から連鎖する（`ReversiBanishMode.All` の時は挟んだ石が残らないため連鎖しない）。落下ルールと一緒の時は、連鎖が終わってから石を落とす |
+
+複数のルールを同時に使えます（`new ReversiRuleOptions(mustGround: true, banishMode: ReversiBanishMode.All)`）。
+
+`ReversiBanishMode`（消滅ルールの消し方）
+
+| 値 | 内容 |
+| --- | --- |
+| `None` | 消さない（全て裏返す。通常のリバーシ）。既定値 |
+| `All` | 挟んだ石を全て消す |
+| `Adjacent` | 挟んだ石のうち、挟む側の石（置いた石）の隣の 1 個だけを消し、残りは裏返す（方向ごとに 1 個） |
+| `Random` | 挟んだ石のうち、ランダムな 1 個だけを消し、残りは裏返す（方向ごとに 1 個）。どれが消えるかは置く前の盤面と置くマスから決まり、同じ盤面で同じ手を打てば必ず同じ石が消える（CPU の先読みや `GetBanishPositions()` と食い違わない） |
+
+連鎖ルールと一緒の時は、裏返った（消えずに残った）石から連鎖し、連鎖で挟んだ石も同じ消し方で消えます（`All` の時は挟んだ石が残らないため、連鎖しません）。
+
+ループ盤ルールと一緒の時は、別の方向でも同じ石を挟むことがあります。その石は先に調べた方向で裏返す（消す）ため、`Adjacent` / `Random` では、
+後の方向で消す石がその石に当たった場合、その方向では石が消えません（1 個も消えない方向がある）。
+
+落下ルールの時に `PlaceStone()` が返す `flipPositions` は、落ちる前の位置です。落ちた石は `falls`（`ReversiStoneFall` の一覧）で分かります。
+`falls` は落とした順に並んでいて、前から順に `From` の石を `To` へ動かせば、落ちた後の盤面になります。
+
+- 対局中は、全ての呼び出しに同じ `ReversiRuleOptions` を渡してください。一部の呼び出しだけに渡すと、打てる手やパスの判定が食い違います
+- `ReversiRuleOptions` は作った後に変更できません
+- `banishMode` に `ReversiBanishMode` にない値を渡すと、`ArgumentOutOfRangeException` を投げます
+- 消滅ルールでは、一手ごとに石が 1 個増えて 1 個以上消えるため、盤面の石は増えません。空きマスが埋まらず、対局が終わらないことがあります。
+  必要に応じて、手番の数の上限（`ReversiTurnOrder` の `endTurnNumber`）と組み合わせてください
+- 接地ルールで、置いた後に真下の石がなくなった場合も、上の石はそのまま残ります（落ちません）
+- 接地ルールの時も、`CheckStart()` は初期配置の石が接地しているかを調べません（全員が接地ルールで打てるかは調べます）。
+  初期配置を地面に置くかどうかは、ゲーム側で決めてください
 
 `ReversiPlayerResult`（`GetPlayerResults()` の結果）
 
@@ -283,7 +361,7 @@ while (!turn.IsGameOver)
 | --- | --- |
 | `Player` | プレイヤー番号 |
 | `StoneCount` | 石数 |
-| `Rank` | 自分より石の多いプレイヤーの数 + 1（同数の場合は同じ順位） |
+| `Rank` | 自分より石の多いプレイヤーの数 + 1（同数の場合は同じ順位）。少ない方が勝ちルールの時は、自分より石の少ないプレイヤーの数 + 1 |
 
 勝敗の扱い（1 位が複数いる場合など）は、ゲームごとに決めてください。
 
@@ -295,6 +373,7 @@ while (!turn.IsGameOver)
 | 呼び出し方の誤り | `null` を渡す | `ArgumentNullException` |
 | | 盤外の座標、盤の大きさが 0 以下、`SetCell()` に範囲外の値を渡す | `ArgumentOutOfRangeException` |
 | | `FindNextTurn()` / CPU の探索に、2 未満の人数や範囲外のプレイヤー番号、負の通し番号を渡す | `ArgumentOutOfRangeException` |
+| | `ReversiTurnOrder` に 2 未満の人数や負の `endTurnNumber` を渡す、`ReversiRuleOptions` に `ReversiBanishMode` にない値を渡す | `ArgumentOutOfRangeException` |
 | | `ReversiTurnOrder` の関数が範囲外のプレイヤー番号を返す、打てるプレイヤーに手番が回ってこない | `InvalidOperationException` |
 | | CPU に人数以上の番号の石がある盤面を渡す、`CustomPositionWeights` の大きさが盤と違う | `ArgumentException` |
 | | `Parse()` に読めない文字を渡す | `FormatException` |
@@ -302,7 +381,7 @@ while (!turn.IsGameOver)
 対局を始める前に `CheckStart()` で確認しておけば、`FindNextTurn()` や CPU の探索が例外を投げることはありません
 （`ReversiTurnOrder` の関数が正しい場合）。
 
-人数を受け取らないメソッド（`CanPlace()` / `GetLegalMoves()` / `HasAnyMove()` / `GetFlipPositions()` / `PlaceStone()`）は、
+人数を受け取らないメソッド（`CanPlace()` / `GetLegalMoves()` / `HasAnyMove()` / `GetFlipPositions()` / `GetBanishPositions()` / `PlaceStone()` / `IsEliminated()`）は、
 プレイヤー番号が範囲内かを確認しません。盤面にないプレイヤー番号を渡した場合は、打てる手がないものとして扱います
 （`false` や空の一覧を返し、盤面は変わりません）。
 
@@ -325,13 +404,16 @@ ReversiMove bestMove = result.Moves[0]; // スコアの高い順に並んでい�
 `playerCount` の代わりに `ReversiTurnOrder` と手番の通し番号を渡すと、その順番で先読みします
 （`Search(board, turnNumber, turnOrder, settings)`。`StartSearch()` も同じ）。
 
+特殊ルールを使う場合は、最後の引数に `ReversiRules` と同じ `ReversiRuleOptions` を渡します
+（`Search(board, player, playerCount, settings, options)`。`StartSearch()` も同じ）。
+
 ### 結果
 
 `ReversiSearchResult`
 
 | プロパティ | 内容 |
 | --- | --- |
-| `Moves` | 候補手（スコアの高い順）。空ならパス |
+| `Moves` | 候補手（スコアの高い順）。空ならパス（手番の数の上限に達した手番で探索した場合も空） |
 | `CompletedDepth` | 最後まで読み切れた深さ |
 | `NodeCount` | 探索した局面数 |
 | `ElapsedMilliseconds` | 探索にかかった時間（ミリ秒） |
@@ -361,6 +443,8 @@ ReversiSearchResult result = search.Result;
 ```
 
 - 結果は `Search()` と同じになります
+- 探索が終わったかは `IsCompleted` で分かります（`Step()` の戻り値と同じ）。`Result` は、探索が終わるまでは `null` です。
+  打てる手がない場合などは、`StartSearch()` の時点で探索が終わっています（`Step()` を呼ぶ前から `IsCompleted` が `true`）
 - 盤面は `StartSearch()` の時点でコピーするため、探索中に `board` を変更しても結果には影響しません
 - 時間の確認は何局面かごとに行うため、`budgetMilliseconds` を少し超えることがあります
 - `TimeLimitMilliseconds` と `ElapsedMilliseconds` は、`Step()` を呼んでいる間の時間の合計です（フレームの待ち時間は含みません）
@@ -383,7 +467,7 @@ ReversiSearchResult result = search.Result;
 | `MaxSearchDepth` | 4 | 何手先まで読むか（他のプレイヤーの手も 1 手と数える） |
 | `MaxNodeCount` | 20000 | 探索する局面数の上限。0 以下で無制限 |
 | `TimeLimitMilliseconds` | 0 | 探索時間の上限（ミリ秒）。0 以下で無制限 |
-| `ExactSearchEmptyCount` | 8 | 空きマスがこの数以下になったら、終局まで読み切る |
+| `ExactSearchEmptyCount` | 8 | 空きマスがこの数以下になったら、終局まで読み切る（手番の数の上限までの残りの手番がこの数以下の時も、上限まで読み切る。消滅ルールでは空きマスが増えるため、終局まで届くとは限らない） |
 
 1 手先から順に深く読み、上限のどれかに達したら、最後まで読み切れた深さの結果を返します（1 手先は必ず読みます）。
 実際の計算量は `CompletedDepth` / `NodeCount` / `ElapsedMilliseconds` で確認して調整してください。
@@ -433,6 +517,8 @@ WebGL ではこの数倍遅くなる想定です。
   - 3 人以上では、やや慎重（悲観的）な読みになります
 - 3 人以上の評価は、相手全員の平均と比較します
 - 終局時は、一番石の多い相手より多ければ勝ち、同じなら引き分けとして評価します
+- 少ない方が勝ちルールでは、石数とマスの重みを逆に評価し（少ない方・重みの低いマスを良いとする）、
+  終局時は一番石の少ない相手より少なければ勝ちとします。打てる手の多さは、そのまま多い方を良いとします
 
 ## よくある使い方
 
@@ -519,7 +605,7 @@ ReversiSearchResult result = await Task.Run(
 ## 制限事項
 
 - 対局の進行管理（履歴・Undo・棋譜）は持ちません。上記のように `Clone()` などを使ってゲーム側で管理してください
-- ルールの変化形（打てる手があってもパスできる、特定のプレイヤーの石だけ裏返す、など）には対応していません
+- `ReversiRuleOptions` にない変化形（打てる手があってもパスできる、特定のプレイヤーの石だけ裏返す、など）には対応していません
 - CPU の評価は、マスの重み・打てる手の多さ・石数による簡易なものです。定石や学習済みの評価は持ちません
 - 3 人以上の対戦では、CPU は相手全員が自分に不利な手を打つと仮定して読むため、最善の手になるとは限りません
 - コード内のコメントは日本語です
@@ -577,6 +663,13 @@ ranks, and a CPU player that returns scored candidate moves.
 
 - Boards of any shape (a rectangular grid with walls) and games with 3 or more players are supported.
 - Custom turn orders (e.g. two moves in a row) can be given with `ReversiTurnOrder`; the CPU searches with the same order.
+  A turn order can also end the game at a given turn number (`endTurnNumber`).
+- Optional special rules can be given with `ReversiRuleOptions` (e.g. `mustGround`: a stone can only be placed on a cell
+  whose lower neighbor is the board edge, a wall, or a stone; `banishMode`: sandwiched stones are removed instead of
+  flipped — all of them (`All`), or per direction only the one next to the placed stone (`Adjacent`) or one
+  pseudo-randomly chosen stone that is deterministic for the same board and move (`Random`), flipping the rest;
+  `gravityFall`: stones above an empty cell fall after each move, without chain flips; `lessWin`: the player with
+  fewer stones ranks higher; `loopBoard`: the board edges wrap around; `rensaFlip`: flipped stones flip further stones in a chain); the CPU searches with the same rules.
 - The rules (`ReversiRules`) do not depend on the CPU, so they can be used on their own.
 - The CPU uses iterative deepening with Paranoid search (equivalent to alpha-beta for 2 players). It can also search
   incrementally across frames with `StartSearch()` / `Step()` (no threads, so it works on WebGL).
@@ -584,4 +677,5 @@ ranks, and a CPU player that returns scored candidate moves.
 - Requires C# 9.0 and .NET Standard 2.1 APIs. Works in Unity 2021.2+ as well.
 - Distributed as plain source files: copy the `*.cs` files except `Tests/` into your project. Namespace: `Zizo.Reversi`.
 - See [Quick start](#クイックスタート) for a complete example. In-code comments and this README are written in Japanese.
+- See [CHANGELOG.md](CHANGELOG.md) for the release history.
 - Licensed under the [MIT License](LICENSE).

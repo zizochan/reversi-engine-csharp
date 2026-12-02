@@ -32,6 +32,40 @@ namespace Zizo.Reversi.Tests
             CollectionAssert.AreEqual(new[] { 0, 0, 1, 1, 0, 0 }, players);
         }
 
+        // 手番の数の上限を省略した場合は、上限なし
+        [Test]
+        public void EndTurnNumber_IsNoEnd_WhenOmitted()
+        {
+            ReversiTurnOrder turnOrder = ReversiTurnOrder.Rotation(playerCount: 2);
+
+            Assert.AreEqual(ReversiTurnOrder.NoEndTurnNumber, turnOrder.EndTurnNumber);
+            Assert.IsFalse(turnOrder.IsEnded(1000000));
+        }
+
+        // 上限の通し番号以降の手番は、上限に達している
+        [TestCase(9, false)]
+        [TestCase(10, true)]
+        [TestCase(11, true)]
+        public void IsEnded_ReturnsTrue_FromEndTurnNumber(int turnNumber, bool expected)
+        {
+            var turnOrder = new ReversiTurnOrder(
+                playerCount: 2,
+                turnNumber => turnNumber % 2,
+                endTurnNumber: 10
+            );
+
+            Assert.AreEqual(expected, turnOrder.IsEnded(turnNumber));
+        }
+
+        // 手番の数の上限が負の場合は例外を投げる
+        [Test]
+        public void Constructor_Throws_WhenEndTurnNumberIsNegative()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                new ReversiTurnOrder(playerCount: 2, turnNumber => 0, endTurnNumber: -1)
+            );
+        }
+
         // 不正な引数の場合は例外を投げる
         [Test]
         public void Constructor_Throws_WhenArgumentsAreInvalid()

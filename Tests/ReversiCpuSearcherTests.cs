@@ -137,6 +137,112 @@ namespace Zizo.Reversi.Tests
             );
         }
 
+        // 接地ルールを渡すと、接地ルールで打てる手だけを返す
+        [Test]
+        public void Search_ReturnsOnlyGroundedMoves_WithMustGround()
+        {
+            ReversiBoard board = ReversiTestHelper.CreateBoard("......", "..10..", "..01..");
+            var settings = new ReversiCpuSettings { CandidateCount = 0 };
+            var options = new ReversiRuleOptions(mustGround: true);
+
+            ReversiSearchResult result = ReversiCpuSearcher.Search(
+                board,
+                player: 0,
+                playerCount: 2,
+                settings,
+                options
+            );
+
+            CollectionAssert.AreEquivalent(
+                ReversiRules.GetLegalMoves(board, player: 0, options),
+                result.Moves.Select(move => move.Position)
+            );
+            Assert.Less(result.Moves.Count, ReversiRules.GetLegalMoves(board, player: 0).Count);
+        }
+
+        // 落下ルールでも（先読み中に石が落ちても）、合法手を全て返す
+        [Test]
+        public void Search_ReturnsAllLegalMoves_WithGravityFall(
+            [Values] ReversiBanishMode banishMode
+        )
+        {
+            ReversiBoard board = ReversiTestHelper.CreateStandardBoard();
+            var settings = new ReversiCpuSettings { CandidateCount = 0, MaxSearchDepth = 4 };
+            var options = new ReversiRuleOptions(banishMode: banishMode, gravityFall: true);
+
+            ReversiSearchResult result = ReversiCpuSearcher.Search(
+                board,
+                player: 0,
+                playerCount: 2,
+                settings,
+                options
+            );
+
+            CollectionAssert.AreEquivalent(
+                ReversiRules.GetLegalMoves(board, player: 0, options),
+                result.Moves.Select(move => move.Position)
+            );
+        }
+
+        // 消滅ルールでも（先読み中に石が消えて空きマスが増えても）、合法手を全て返す
+        [Test]
+        public void Search_ReturnsAllLegalMoves_WithBanishMode(
+            [Values(ReversiBanishMode.All, ReversiBanishMode.Adjacent, ReversiBanishMode.Random)]
+                ReversiBanishMode banishMode
+        )
+        {
+            ReversiBoard board = ReversiTestHelper.CreateStandardBoard();
+            var settings = new ReversiCpuSettings { CandidateCount = 0, MaxSearchDepth = 6 };
+            var options = new ReversiRuleOptions(banishMode: banishMode);
+
+            ReversiSearchResult result = ReversiCpuSearcher.Search(
+                board,
+                player: 0,
+                playerCount: 2,
+                settings,
+                options
+            );
+
+            CollectionAssert.AreEquivalent(
+                ReversiRules.GetLegalMoves(board, player: 0, options),
+                result.Moves.Select(move => move.Position)
+            );
+        }
+
+        // 手番の数の上限に達したら終局するものとして先読みする
+        // 初期配置で次の1手で上限に達する場合、どの手でも石の多い方（打った方）の勝ちになり、勝ちのスコアになる
+        [Test]
+        public void Search_TreatsEndTurnNumberAsGameOver()
+        {
+            var settings = new ReversiCpuSettings { CandidateCount = 0 };
+            const float MinWinScore = 97.5f; // 終局の勝ち（評価値0.95以上）をスコアにした値
+            var limitedOrder = new ReversiTurnOrder(
+                playerCount: 2,
+                turnNumber => turnNumber % 2,
+                endTurnNumber: 1
+            );
+
+            ReversiSearchResult limited = ReversiCpuSearcher.Search(
+                ReversiTestHelper.CreateStandardBoard(),
+                turnNumber: 0,
+                limitedOrder,
+                settings
+            );
+            ReversiSearchResult unlimited = ReversiCpuSearcher.Search(
+                ReversiTestHelper.CreateStandardBoard(),
+                player: 0,
+                playerCount: 2,
+                settings
+            );
+
+            Assert.AreEqual(4, limited.Moves.Count);
+            Assert.That(
+                limited.Moves.Select(move => move.Score),
+                Is.All.GreaterThanOrEqualTo(MinWinScore)
+            );
+            Assert.That(unlimited.Moves.Select(move => move.Score), Is.All.LessThan(MinWinScore));
+        }
+
         // 局面数の上限に達したら、読み切れた深さの結果を返す（1手先は必ず読む）
         [Test]
         public void Search_StopsAtNodeLimit()
@@ -268,6 +374,27 @@ namespace Zizo.Reversi.Tests
                 ReversiTestHelper.CreateBoard("0000", "0110"),
                 player: 1,
                 playerCount: 2
+            );
+
+            Assert.IsTrue(search.IsCompleted);
+            Assert.IsEmpty(search.Result.Moves);
+        }
+
+        // 手番の数の上限に達した手番で探索した場合は、打てる手があっても終局しているため空の結果になる
+        [TestCase(2)]
+        [TestCase(3)]
+        public void StartSearch_IsCompleted_WhenEndTurnNumberIsReached(int turnNumber)
+        {
+            var turnOrder = new ReversiTurnOrder(
+                playerCount: 2,
+                orderTurnNumber => orderTurnNumber % 2,
+                endTurnNumber: 2
+            );
+
+            ReversiSearch search = ReversiCpuSearcher.StartSearch(
+                ReversiTestHelper.CreateStandardBoard(),
+                turnNumber,
+                turnOrder
             );
 
             Assert.IsTrue(search.IsCompleted);

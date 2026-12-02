@@ -27,7 +27,9 @@ namespace Zizo.Reversi
         // 探索時間の上限（ミリ秒）。0以下の場合は無制限
         public int TimeLimitMilliseconds = 0;
 
-        // 残りの空きマスがこの数以下になったら、終局まで読み切る
+        // 残りの空きマスがこの数以下になったら、空きマスの数だけ深く読む（通常のリバーシでは、終局まで読み切る）
+        // 手番の数の上限（ReversiTurnOrder.EndTurnNumber）までの残りの手番がこの数以下の時も、上限まで読み切る
+        // 消滅ルールでは石が消えて空きマスが増えるため、空きマスの数だけ読んでも終局まで届くとは限らない
         public int ExactSearchEmptyCount = 8;
 
         // 評価の比率（序盤 → 終盤へ、盤の埋まり具合に応じて変化する）

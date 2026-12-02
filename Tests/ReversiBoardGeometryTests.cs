@@ -27,6 +27,38 @@ namespace Zizo.Reversi.Tests
             Assert.IsTrue(geometry.IsCorner(63));
         }
 
+        // ループ盤では端が反対側とつながるため、壁のない盤には隅も辺もない
+        [Test]
+        public void IsCornerAndIsEdge_AreFalse_OnLoopBoardWithoutWalls()
+        {
+            var geometry = new ReversiBoardGeometry(
+                ReversiTestHelper.CreateStandardBoard(),
+                new ReversiCpuSettings(),
+                new ReversiRuleOptions(loopBoard: true)
+            );
+
+            for (int cell = 0; cell < 64; cell++)
+            {
+                Assert.IsFalse(geometry.IsCorner(cell));
+                Assert.IsFalse(geometry.IsEdge(cell));
+            }
+        }
+
+        // ループ盤でも、壁に接したマスは辺になる
+        [Test]
+        public void IsEdge_DetectsCellNextToWall_OnLoopBoard()
+        {
+            var geometry = new ReversiBoardGeometry(
+                ReversiTestHelper.CreateBoard("#...", "....", "....", "...."),
+                new ReversiCpuSettings(),
+                new ReversiRuleOptions(loopBoard: true)
+            );
+
+            Assert.IsTrue(geometry.IsEdge(1));
+            Assert.IsTrue(geometry.IsEdge(3));
+            Assert.IsFalse(geometry.IsEdge(2 * 4 + 2));
+        }
+
         // 辺と内側のマスを判定できる
         [Test]
         public void IsEdge_DetectsEdgeAndInner_OnStandardBoard()

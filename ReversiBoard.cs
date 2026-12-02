@@ -39,8 +39,9 @@ namespace Zizo.Reversi
 
         private readonly int[] _cells;
 
-        // マスのつながり。壁の配置が変わるまで使い回す（壁の配置が変わったら null にして作り直す）
+        // マスのつながり（通常の盤・ループ盤）。壁の配置が変わるまで使い回す（壁の配置が変わったら null にして作り直す）
         private ReversiBoardTopology _topology;
+        private ReversiBoardTopology _loopTopology;
 
         public int Width { get; }
         public int Height { get; }
@@ -137,7 +138,10 @@ namespace Zizo.Reversi
 
             int cellIndex = ToCellIndex(x, y);
             if ((_cells[cellIndex] == Wall) != (value == Wall))
+            {
                 _topology = null;
+                _loopTopology = null;
+            }
             _cells[cellIndex] = value;
         }
 
@@ -148,6 +152,7 @@ namespace Zizo.Reversi
             Array.Copy(_cells, clonedBoard._cells, _cells.Length);
             // マスのつながりは変更されないため、コピーせずに共有する
             clonedBoard._topology = _topology;
+            clonedBoard._loopTopology = _loopTopology;
             return clonedBoard;
         }
 
@@ -196,8 +201,13 @@ namespace Zizo.Reversi
 
         internal int[] CopyCells() => (int[])_cells.Clone();
 
-        internal ReversiBoardTopology Topology =>
-            _topology ??= new ReversiBoardTopology(Width, Height, _cells);
+        internal ReversiBoardTopology Topology => GetTopology(loopBoard: false);
+
+        // loopBoard: ループ盤か（ReversiRules.LoopBoard() の値）
+        internal ReversiBoardTopology GetTopology(bool loopBoard) =>
+            loopBoard
+                ? _loopTopology ??= new ReversiBoardTopology(Width, Height, _cells, loopBoard: true)
+                : _topology ??= new ReversiBoardTopology(Width, Height, _cells, loopBoard: false);
 
         internal int ToCellIndex(int x, int y)
         {

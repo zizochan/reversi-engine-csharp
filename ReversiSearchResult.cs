@@ -6,6 +6,7 @@ namespace Zizo.Reversi
     public class ReversiSearchResult
     {
         // スコアの高い順に並んだ候補手。空の場合は打てる手がない（パス）
+        // 手番の数の上限（ReversiTurnOrder.EndTurnNumber）に達した手番で探索した場合も空（終局している）
         public IReadOnlyList<ReversiMove> Moves { get; }
 
         // 最後まで読み切れた深さ

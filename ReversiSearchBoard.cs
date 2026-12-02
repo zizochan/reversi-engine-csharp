@@ -20,6 +20,16 @@ namespace Zizo.Reversi
         private readonly ReversiBoardTopology _topology;
         private readonly ReversiUndoStack _undoStack = new();
 
+        // 接地ルールか・消滅ルールの消し方・落下ルールか・連鎖ルールか
+        // （ReversiRules.MustGround() / BanishMode() / GravityFall() / RensaFlip() の値）
+        private readonly bool _mustGround;
+        private readonly ReversiBanishMode _banishMode;
+        private readonly bool _gravityFall;
+        private readonly bool _rensaFlip;
+
+        // 落下ルールの時に、落とす石を集める（ReversiRules.CollectFalls() に渡す）。落下ルールでない場合は null
+        private readonly int[] _fallBuffer;
+
         // [マス] → 隣（8方向）にある石の数
         private readonly int[] _adjacentStoneCounts;
 
@@ -38,10 +48,20 @@ namespace Zizo.Reversi
         // 今の盤面に戻すための位置。UndoTo() に渡す
         public int Checkpoint => _undoStack.Count;
 
-        public ReversiSearchBoard(int[] cells, ReversiBoardGeometry geometry, int playerCount)
+        public ReversiSearchBoard(
+            int[] cells,
+            ReversiBoardGeometry geometry,
+            int playerCount,
+            ReversiRuleOptions options
+        )
         {
             Cells = cells;
             _geometry = geometry;
+            _mustGround = ReversiRules.MustGround(options);
+            _banishMode = ReversiRules.BanishMode(options);
+            _gravityFall = ReversiRules.GravityFall(options);
+            _rensaFlip = ReversiRules.RensaFlip(options);
+            _fallBuffer = _gravityFall ? new int[cells.Length * 2] : null;
             _topology = geometry.Topology;
             StoneCounts = new int[playerCount];
             PositionScores = new int[playerCount];
@@ -79,33 +99,63 @@ namespace Zizo.Reversi
             }
         }
 
-        // 石を置いて裏返す。置けるマスかどうかは確認しない
+        // 石を置いて裏返す（消滅ルールの時は、挟んだ石を消す）。落下ルールの時は、その後に石を落とす
+        // 置けるマスかどうかは確認しない
         public void PlaceStone(int cell, int player)
         {
             int checkpoint = _undoStack.Count;
-            ReversiRules.PlaceStone(Cells, _topology, cell, player, _undoStack);
+            ReversiRules.PlaceStone(
+                Cells,
+                _topology,
+                cell,
+                player,
+                _undoStack,
+                _banishMode,
+                _rensaFlip
+            );
 
             // 裏返した石の持ち主を付け替える（最後に積まれているのは、置いたマス自身）
+            // 消滅ルールで消した石（空きマスになったマス）は、石を取り除いて空きマスにする
             for (int index = checkpoint; index < _undoStack.Count - 1; index++)
             {
                 int flippedCell = _undoStack.GetChangedCell(index);
                 RemoveStone(flippedCell, _undoStack.GetPreviousValue(index));
-                AddStone(flippedCell, player);
+                if (Cells[flippedCell] == ReversiBoard.Empty)
+                    OnCellEmptied(flippedCell);
+                else
+                    AddStone(flippedCell, player);
             }
 
             AddStone(cell, player);
-            EmptyCount--;
-            RemoveFromFrontier(cell);
-            for (int direction = 0; direction < ReversiBoardTopology.DirectionCount; direction++)
-            {
-                int neighbor = _topology.GetNeighbor(cell, direction);
-                if (neighbor == ReversiBoardTopology.NoNeighbor)
-                    continue;
+            OnCellFilled(cell);
 
-                _adjacentStoneCounts[neighbor]++;
-                if (Cells[neighbor] == ReversiBoard.Empty && _adjacentStoneCounts[neighbor] == 1)
-                    AddToFrontier(neighbor);
+            if (_gravityFall)
+                DropStones();
+        }
+
+        // 落下ルールで、真下が空きマスの石を落とす。UndoTo() で戻せるように、1つずつ履歴に積む
+        private void DropStones()
+        {
+            int fallCount = ReversiRules.CollectFalls(Cells, _geometry.Width, _fallBuffer);
+            for (int fallIndex = 0; fallIndex < fallCount; fallIndex++)
+            {
+                MoveStone(from: _fallBuffer[fallIndex * 2], to: _fallBuffer[fallIndex * 2 + 1]);
             }
+        }
+
+        // from の石を、空きマスの to へ動かす
+        private void MoveStone(int from, int to)
+        {
+            int owner = Cells[from];
+            _undoStack.Push(from, owner);
+            Cells[from] = ReversiBoard.Empty;
+            RemoveStone(from, owner);
+            OnCellEmptied(from);
+
+            _undoStack.Push(to, ReversiBoard.Empty);
+            Cells[to] = owner;
+            AddStone(to, owner);
+            OnCellFilled(to);
         }
 
         // checkpoint の時点まで盤面を戻す
@@ -118,35 +168,18 @@ namespace Zizo.Reversi
                 int previousValue = _undoStack.GetPreviousValue(index);
                 _undoStack.Pop();
 
-                RemoveStone(cell, Cells[cell]);
+                int currentValue = Cells[cell];
                 Cells[cell] = previousValue;
+                if (currentValue != ReversiBoard.Empty)
+                    RemoveStone(cell, currentValue);
                 if (previousValue != ReversiBoard.Empty)
-                {
                     AddStone(cell, previousValue);
-                    continue;
-                }
 
-                // 置いた石を取り除いたので、空きマスに戻す
-                EmptyCount++;
-                for (
-                    int direction = 0;
-                    direction < ReversiBoardTopology.DirectionCount;
-                    direction++
-                )
-                {
-                    int neighbor = _topology.GetNeighbor(cell, direction);
-                    if (neighbor == ReversiBoardTopology.NoNeighbor)
-                        continue;
-
-                    _adjacentStoneCounts[neighbor]--;
-                    if (
-                        Cells[neighbor] == ReversiBoard.Empty
-                        && _adjacentStoneCounts[neighbor] == 0
-                    )
-                        RemoveFromFrontier(neighbor);
-                }
-                if (_adjacentStoneCounts[cell] > 0)
-                    AddToFrontier(cell);
+                // 置いた石を取り除いた場合は空きマスに、消滅ルールで消した石を戻した場合は石のマスに戻す
+                if (previousValue == ReversiBoard.Empty && currentValue != ReversiBoard.Empty)
+                    OnCellEmptied(cell);
+                else if (previousValue != ReversiBoard.Empty && currentValue == ReversiBoard.Empty)
+                    OnCellFilled(cell);
             }
         }
 
@@ -161,7 +194,7 @@ namespace Zizo.Reversi
             for (int frontierIndex = 0; frontierIndex < _frontierCount; frontierIndex++)
             {
                 int cell = _frontierCells[frontierIndex];
-                if (ReversiRules.CanPlace(Cells, _topology, cell, player))
+                if (ReversiRules.CanPlace(Cells, _topology, cell, player, _mustGround))
                     moveBuffer[moveCount++] = _geometry.MoveOrderRanks[cell];
             }
 
@@ -190,6 +223,9 @@ namespace Zizo.Reversi
             long allPlayers = playerCount == MaxBitPlayerCount ? -1L : (1L << playerCount) - 1;
             foreach (int cell in GetCellsToScan())
             {
+                if (_mustGround && !ReversiRules.IsGrounded(Cells, _topology, cell))
+                    continue;
+
                 long placeablePlayers = ReversiRules.GetPlaceablePlayers(
                     Cells,
                     _topology,
@@ -210,7 +246,7 @@ namespace Zizo.Reversi
             int moveCount = 0;
             foreach (int cell in _geometry.PlayableCells)
             {
-                if (ReversiRules.CanPlace(Cells, _topology, cell, player))
+                if (ReversiRules.CanPlace(Cells, _topology, cell, player, _mustGround))
                     moveBuffer[moveCount++] = cell;
             }
             return moveCount;
@@ -221,7 +257,7 @@ namespace Zizo.Reversi
             int moveCount = 0;
             foreach (int cell in GetCellsToScan())
             {
-                if (ReversiRules.CanPlace(Cells, _topology, cell, player))
+                if (ReversiRules.CanPlace(Cells, _topology, cell, player, _mustGround))
                     moveCount++;
             }
             return moveCount;
@@ -249,8 +285,47 @@ namespace Zizo.Reversi
             PositionScores[owner] -= _geometry.PositionWeights[cell];
         }
 
+        // 石のマスが空きマスになった（Cells は変更済み）。空きマスの数と、隣のマスの石の数・石に隣接した空きマスを更新する
+        private void OnCellEmptied(int cell)
+        {
+            EmptyCount++;
+            for (int direction = 0; direction < ReversiBoardTopology.DirectionCount; direction++)
+            {
+                int neighbor = _topology.GetNeighbor(cell, direction);
+                if (neighbor == ReversiBoardTopology.NoNeighbor)
+                    continue;
+
+                _adjacentStoneCounts[neighbor]--;
+                if (Cells[neighbor] == ReversiBoard.Empty && _adjacentStoneCounts[neighbor] == 0)
+                    RemoveFromFrontier(neighbor);
+            }
+            if (_adjacentStoneCounts[cell] > 0)
+                AddToFrontier(cell);
+        }
+
+        // 空きマスが石のマスになった（Cells は変更済み）。空きマスの数と、隣のマスの石の数・石に隣接した空きマスを更新する
+        private void OnCellFilled(int cell)
+        {
+            EmptyCount--;
+            RemoveFromFrontier(cell);
+            for (int direction = 0; direction < ReversiBoardTopology.DirectionCount; direction++)
+            {
+                int neighbor = _topology.GetNeighbor(cell, direction);
+                if (neighbor == ReversiBoardTopology.NoNeighbor)
+                    continue;
+
+                _adjacentStoneCounts[neighbor]++;
+                if (Cells[neighbor] == ReversiBoard.Empty && _adjacentStoneCounts[neighbor] == 1)
+                    AddToFrontier(neighbor);
+            }
+        }
+
+        // 既に入っている場合は何もしない
         private void AddToFrontier(int cell)
         {
+            if (_frontierIndices[cell] != NotInFrontier)
+                return;
+
             _frontierIndices[cell] = _frontierCount;
             _frontierCells[_frontierCount] = cell;
             _frontierCount++;
